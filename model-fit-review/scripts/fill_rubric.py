@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the run's RUBRIC.md: a copy of reference/rubric.md with its four <FILL: ...> marks filled.
 
-    fill_rubric.py --out "$OUT" --tiers "<serving model, and the Codex and Gemini defaults>"
+    fill_rubric.py --out "$OUT" --tiers "<serving model>"
 
 Each mark is matched by what it asks for, never by position: the tiers sentence from --tiers
 followed by each pin's Claude model from "$OUT/models.txt" (the file `lab_guidance.py check`
@@ -41,7 +41,7 @@ def caps_line(lines, key):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", required=True, help="the run folder ($OUT)")
-    ap.add_argument("--tiers", required=True, help="the serving model plus the Codex and Gemini defaults; each pin's Claude model comes from models.txt")
+    ap.add_argument("--tiers", required=True, help="the serving model; each pin's Claude model comes from models.txt")
     ap.add_argument("--rubric", default=DEFAULT_RUBRIC)
     a = ap.parse_args()
 
