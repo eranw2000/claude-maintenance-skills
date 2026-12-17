@@ -100,14 +100,14 @@ or no usable `models.txt`, which can never pass. A lab's sentence is a reason to
 ## 2. Readers, seven in parallel
 
 Fill the rubric's four `<FILL: ...>` marks. `--tiers` is one sentence: the serving model you just
-read plus any Codex or Gemini models the setup sends work to; the script adds each pin's
+read; the script adds each pin's
 Claude model from `models.txt`, takes
 the SIZE and DESCRIPTION sentences from `docs_caps.txt` and the path of `$OUT/LAB_ADVICE.md` itself.
 Then write `$OUT/families.json` from `reference/slicing.md` (family name to a list of skill folder
 names, paths or globs such as `agents/*`; a new skill joins its family) and cut the slices:
 
 ```bash
-$P ~/.claude/skills/model-fit-review/scripts/fill_rubric.py --out "$OUT" --tiers "<serving model; Codex and Gemini defaults>"
+$P ~/.claude/skills/model-fit-review/scripts/fill_rubric.py --out "$OUT" --tiers "<serving model>"
 $P ~/.claude/skills/model-fit-review/scripts/build_slices.py --out "$OUT" --families "$OUT/families.json" --extra <family>=skills/_shared/<note>.md
 ```
 

@@ -1,7 +1,7 @@
 # Rubric: do these instructions still fit the models we run today?
 
 Context. The user's harness (~/.claude) was written over months for older Claude models. Today the
-session model is <FILL: the serving model, the Codex and Gemini defaults, and each pin's Claude model>.
+session model is <FILL: the serving model and each pin's Claude model>.
 Question for every file: which sentences exist because an OLDER model was weak, and now cost
 more (context tokens, rigidity, blocked autonomy, wrong routing) than they buy?
 
