@@ -9,6 +9,7 @@ import datetime
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -313,9 +314,12 @@ def test_rm_refusal_with_unpushed_commits_is_reported_not_retried():
           not any("--force-remove-worktree" in a for c in fake.calls for a in c), fake.calls)
     check("the result is classified refused-unpushed", "refused-unpushed" in out, out)
     check("the reported value is passed on", "9f2c1ab@wt-77" in out, out)
-    check("it says who decides", C.DECIDER + " decides" in out, out)
+    # The name is pinned as a literal per copy, so a changed DECIDER goes red.
+    who = "the user decides"
+    check("it says who decides", who in out, out)
     res = C.rm_session(FakeCLI([], rm_rc=1, rm_err="use --force-remove-worktree wt-9"), "claude", "z1")
     check("a worktree refusal is classified refused-worktree", res["result"] == "refused-worktree", res)
+    check("the worktree refusal says who decides too", who in res["message"], res)
     res = C.rm_session(FakeCLI([], rm_rc=2, rm_err="boom"), "claude", "z2")
     check("any other non-zero exit is failed, with the text", res["result"] == "failed" and "boom" in res["message"], res)
     t.cleanup()
@@ -560,20 +564,46 @@ def test_project_mapping():
     check("no matching folder is ambiguous and falls to the index", r["ambiguous"] and r["todo_path"] == t.paths.index_todo, r)
     r = C.resolve_project(t.paths, t.root)
     check("the home dir maps to the cross-project index", r["mapping"] == "cross-project" and r["todo_path"] == t.paths.index_todo, r)
+    os.makedirs(os.path.join(P, "-Users-someone--claude"))   # it exists, so only the dash rule can refuse it
     r = C.resolve_project(t.paths, os.path.join(P, "-Users-someone--claude"))
     check("a dash-prefixed transcript store is NOT a project", r["mapping"] == "cross-project", r)
     r = C.resolve_project(t.paths, os.path.join(P, "ghost_project"))
     check("a projects-dir name that does not exist is not invented", r["mapping"] == "cross-project", r)
-    home_store = C.encoded_cwd(os.path.expanduser("~"))
-    check("the index store is the encoded home folder", C.INDEX_STORE == home_store, C.INDEX_STORE)
-    check("the index path is that store's TODO.md",
-          t.paths.index_todo == os.path.join(P, home_store, "TODO.md"), t.paths.index_todo)
+    check("the index store is one folder name, not a path",
+          os.sep not in C.INDEX_STORE and "/" not in C.INDEX_STORE and ":" not in C.INDEX_STORE,
+          C.INDEX_STORE)
+    # encoded_cwd's rule is pinned by fixed samples in test_encoded_cwd_and_questions.
+    check("the index store is the home folder's own transcript store",
+          C.INDEX_STORE == C.encoded_cwd(os.path.expanduser("~")), C.INDEX_STORE)
+    check("the index path stays inside the projects folder",
+          os.path.dirname(os.path.dirname(t.paths.index_todo)) == P, t.paths.index_todo)
     t.cleanup()
+
+
+def test_under_uses_the_platform_path_rules():
+    import ntpath
+    import posixpath
+    proj = r"C:\Users\Pat\.claude\projects"
+    check("a Windows cwd below the projects folder gives its first folder",
+          C._under(proj + r"\App\sub", proj, ntpath) == "App", C._under(proj + r"\App\sub", proj, ntpath))
+    check("a Windows cwd written with / still maps", C._under("C:/Users/Pat/.claude/projects/App", proj, ntpath) == "App")
+    check("a Windows cwd on another drive maps to nothing", C._under(r"D:\work\App", proj, ntpath) is None)
+    check("the folder itself maps to nothing", C._under(proj, proj, ntpath) is None)
+    check("a sibling folder with the same start maps to nothing",
+          C._under(r"C:\Users\Pat\.claude\projects-old\App", proj, ntpath) is None)
+    check("a POSIX cwd still maps", C._under("/h/.claude/projects/App/x", "/h/.claude/projects", posixpath) == "App")
+    check("a POSIX sibling with the same start maps to nothing",
+          C._under("/h/.claude/projects-old/App", "/h/.claude/projects", posixpath) is None)
 
 
 def test_encoded_cwd_and_questions():
     check("/ . and _ all become dashes",
           C.encoded_cwd("/home/someone/.claude/projects/my_app") == "-home-someone--claude-projects-my-app")
+    check("a space becomes a dash", C.encoded_cwd("/home/pat lee/code") == "-home-pat-lee-code",
+          C.encoded_cwd("/home/pat lee/code"))
+    check("a Windows path becomes one folder name", C.encoded_cwd(r"C:\Users\Pat") == "C--Users-Pat",
+          C.encoded_cwd(r"C:\Users\Pat"))
+    check("a non-ASCII letter becomes a dash", C.encoded_cwd("/home/zoë") == "-home-zo-")
     qs = C.questions_from_state({"block": {"questions": [{"question": "Q?", "options": [
         {"label": "A (Recommended)", "description": "why"}, {"label": "B"}]}]}})
     check("questions carry label and description", qs == [{"question": "Q?", "options": ["A (Recommended): why", "B"]}], qs)
@@ -740,7 +770,7 @@ def test_no_discard_flags_in_source():
 # Invented last messages in the shape of real ones. The first set has work left; the
 # second does not (the "Pick what's next" options of a finished run are suggestions,
 # not work left, so they must not fire).
-REAL_WORK_LEFT = {
+WORK_LEFT_SAMPLES = {
     "not_installed": "are built and tested on branch `new-panel` (`a1b2c3d`, not installed).",
     "not_sent": "the reply to the client is drafted (not sent), and the hook fix is pushed.",
     "next_session": 'Next session: say "go on with part 2", then choose the items to fix.',
@@ -750,15 +780,15 @@ REAL_WORK_LEFT = {
     "next_ill": "9 ticked lines and 9 new reason lines. Next I'll push it to the tracker.",
     "are_left": "- **Blockers:** none. Only the push and one review are left.",
 }
-REAL_NOTHING_LEFT = {
+NOTHING_LEFT_SAMPLES = {
     "exit_typo": 'Did you mean "exit"? You can close the window; everything is saved.',
-    "list_cleared": ("recounted the jobs (no Done left except those two). DONE: the list is "
-                     "clear. Pick what's next: 1) read the two finished jobs, 2) clear the "
-                     "failed ones too."),
+    "list_cleared": ("recounted the jobs (no Done left except those two). **§ DONE: the list "
+                     "is clear. Pick what's next: 1) read the two finished jobs, 2) clear the "
+                     "failed ones too. §**"),
     "saved_twice": ("Everything is already saved. A second save would only repeat the same "
                     "writes, so I skipped it.\n\n## **Session saved**"),
-    "saved_closed": ("nothing was left running. DONE: session saved and closed. Pick what's "
-                     "next: open a new session and read the log."),
+    "saved_closed": ("nothing was left running. **§ DONE: session saved and closed. Pick "
+                     "what's next: open a new session and read the log. §**"),
 }
 
 
@@ -773,14 +803,14 @@ def write_transcript(t, cwd, session_id, last_text):
             fh.write(json.dumps(r, separators=(",", ":")) + "\n")
 
 
-def test_work_left_detector_on_real_last_messages():
-    for sid, text in REAL_WORK_LEFT.items():
+def test_work_left_detector_on_last_messages():
+    for sid, text in WORK_LEFT_SAMPLES.items():
         check("work left is seen in %s" % sid, C.work_left(text) is not None, text)
-    for sid, text in REAL_NOTHING_LEFT.items():
+    for sid, text in NOTHING_LEFT_SAMPLES.items():
         check("nothing left is NOT flagged in %s" % sid, C.work_left(text) is None,
               (C.work_left(text), text))
     check("the match is returned so the reason can quote it",
-          "not installed" in (C.work_left(REAL_WORK_LEFT["not_installed"]) or ""))
+          "not installed" in (C.work_left(WORK_LEFT_SAMPLES["not_installed"]) or ""))
 
 
 def work_left_tree():
@@ -792,9 +822,9 @@ def work_left_tree():
     for sid, days in (("old-wl", 10), ("old-clean", 10), ("young-wl", 2)):
         t.state(sid, updatedAt=iso(days))
     t.state("detail-wl", updatedAt=iso(10), detail="built on a branch, not pushed yet")
-    write_transcript(t, cwd, "old-wl-0000-sess", REAL_WORK_LEFT["are_left"])
-    write_transcript(t, cwd, "old-clean-0000-sess", REAL_NOTHING_LEFT["saved_twice"])
-    write_transcript(t, cwd, "young-wl-0000-sess", REAL_WORK_LEFT["are_left"])
+    write_transcript(t, cwd, "old-wl-0000-sess", WORK_LEFT_SAMPLES["are_left"])
+    write_transcript(t, cwd, "old-clean-0000-sess", NOTHING_LEFT_SAMPLES["saved_twice"])
+    write_transcript(t, cwd, "young-wl-0000-sess", WORK_LEFT_SAMPLES["are_left"])
     fake = FakeCLI([sess(i, "done", cwd=cwd, name=i) for i in
                     ("old-wl", "old-clean", "young-wl", "detail-wl")])
     return t, fake, cwd
@@ -1053,15 +1083,18 @@ def tool_only():
 
 
 # The status can sit rows above a goodbye.
+# The status row and the goodbye row are the strings the test below looks for.
+STATUS_ROW = "The new page is not online yet, and the three changes you chose aren't started. § STOPPED"
+GOODBYE_ROW = "All saved; you can close this window now."
 GOODBYE_ROWS = [
     {"type": "user", "message": {"content": "eixt"}},
     said("An older row that falls outside the window."),
-    said("The status report isn't live yet, and the five fixes you picked aren't started. § STOPPED"),
+    said(STATUS_ROW),
     tool_only(),
     said("Saved the handover."),
     said("Pushed the notes."),
     said("Stopped the helpers."),
-    said("Everything is saved, so you can close this window."),
+    said(GOODBYE_ROW),
 ]
 
 
@@ -1112,9 +1145,9 @@ def test_a_goodbye_does_not_hide_the_real_status():
     check("the phrase match sees the rows above the goodbye",
           row["action"] == "summarize-then-remove", row["reason"])
     rc, out, err = run_main(["digest", "--all"], fake, t)
-    check("the reader sees the fifth row from the end", "aren't started" in out, out[:300])
+    check("the reader sees the fifth row from the end", STATUS_ROW in out, out[:300])
     check("and not the sixth, so the window is pinned", "falls outside the window" not in out, out[:300])
-    check("and the goodbye", "close this window" in out)
+    check("and the goodbye", GOODBYE_ROW in out)
     t.cleanup()
 
 
@@ -1378,8 +1411,87 @@ def test_an_odd_id_does_not_stop_clean_done():
     t.cleanup()
 
 
+def test_the_index_folder_is_made_on_first_write():
+    """A fresh setup has no transcript store for the home folder until a session starts
+    there, so the cross-project index folder may be missing when the first entry goes in."""
+    t, _todo, fake = stale_tree(cwd=None)
+    fake = FakeCLI([sess("st1", "stopped", cwd=t.root, name="stale one")])
+    index_dir = os.path.dirname(t.paths.index_todo)
+    shutil.rmtree(index_dir)
+    args = type("A", (), {"all": False, "project": C.INDEX_STORE})()
+    check("the index store is a valid scope before its folder exists",
+          C.scope_error(args, t.paths) is None, C.scope_error(args, t.paths))
+    rc, out, err = run_main(["scan", "--project=" + C.INDEX_STORE], fake, t)
+    check("a scan of the index scope runs and lists the session", rc == 0 and "st1" in out, (rc, err))
+    rc, out, err = run_main(["finish", "st1", "--entry-file", entry_file(t, GOOD_ENTRY)], fake, t)
+    check("finish into a missing index folder succeeds", rc == 0, err)
+    check("the index TODO now holds the entry",
+          os.path.isfile(t.paths.index_todo) and GOOD_ENTRY.strip() in
+          open(t.paths.index_todo, encoding="utf-8").read())
+    check("and the session was removed after it", [c[2] for c in fake.rm_calls] == ["st1"], fake.rm_calls)
+    t.cleanup()
+    # Contrast: a TODO path that is NOT the index never gets its folder made.
+    t, _todo, fake = stale_tree()
+    elsewhere = os.path.join(t.root, "nowhere", "TODO.md")
+    rc, out, err = run_main(["finish", "st1", "--entry-file", entry_file(t, GOOD_ENTRY),
+                             "--todo-file", elsewhere], fake, t)
+    check("a missing folder that is not the index still refuses (exit 4)", rc == 4, (rc, err))
+    check("and nothing was made or removed",
+          not os.path.exists(os.path.dirname(elsewhere)) and fake.rm_calls == [], fake.rm_calls)
+    t.cleanup()
+    # And only one level is made: a missing projects folder still refuses.
+    root = tempfile.mkdtemp(prefix="cs-test-")
+    try:
+        deep = os.path.join(root, "no-projects", "store", "TODO.md")
+        try:
+            C.write_entry(deep, GOOD_ENTRY, None, "2026-12-18", make_folder=True)
+            made = True
+        except OSError:
+            made = False
+        check("make_folder makes one level, never the parents", not made and
+              not os.path.exists(os.path.join(root, "no-projects")))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_every_text_read_and_write_names_utf8():
+    """A Windows code page misreads UTF-8 with no error, so every text open and every text
+    subprocess read in the shipped files names its encoding."""
+    # The hooks sit at <pack>/hooks in a pack checkout and at ~/.claude/hooks once installed.
+    hook_dirs = [os.path.normpath(os.path.join(HERE, *up, "hooks"))
+                 for up in ((os.pardir,) * 2, (os.pardir,) * 3)]
+    hook_dir = next((d for d in hook_dirs
+                     if os.path.isfile(os.path.join(d, "clean-sessions-start.py"))), None)
+    check("the hooks folder is found beside the skill", hook_dir is not None, hook_dirs)
+    files = [os.path.join(HERE, "clean_sessions.py")]
+    if hook_dir:
+        files += [os.path.join(hook_dir, "clean-sessions-start.py"),
+                  os.path.join(hook_dir, "_session_entrypoint.py")]
+    missing = []
+    for path in files:
+        if not os.path.isfile(path):
+            missing.append("%s: not found" % path)
+            continue
+        lines = open(path, encoding="utf-8").read().split("\n")
+        for n, line in enumerate(lines, 1):
+            code = line.split("#", 1)[0]
+            # The whole call: this line and the next two, so a call that wraps is read whole.
+            call = " ".join(x.split("#", 1)[0] for x in lines[n - 1:n + 2])
+            opens = re.search(r"(?<![.\w])open\(|fdopen\(", code)
+            if opens and "encoding=" not in call and "'rb'" not in code and '"rb"' not in code:
+                missing.append("%s:%d %s" % (os.path.basename(path), n, line.strip()))
+            if "text=True" in code and "encoding=" not in call:
+                missing.append("%s:%d %s" % (os.path.basename(path), n, line.strip()))
+    check("every text open and text subprocess names its encoding", not missing, missing)
+    check("control: the scan reads the files (each holds an open)",
+          all(os.path.isfile(p) for p in files))
+
+
 TESTS = [
-    test_work_left_detector_on_real_last_messages,
+    test_under_uses_the_platform_path_rules,
+    test_the_index_folder_is_made_on_first_write,
+    test_every_text_read_and_write_names_utf8,
+    test_work_left_detector_on_last_messages,
     test_done_with_work_left_is_not_removed_by_clean_done_or_the_hook,
     test_scan_marks_done_with_work_left_for_a_todo_entry,
     test_finish_handles_a_done_session_with_work_left,

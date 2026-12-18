@@ -22,7 +22,7 @@ asks for this skill, because only a model can check.
    **A Done session whose last message says work is left** ("not pushed", "next step",
    "are left", "Next I'll ...", or the same in its state.json `detail`) is never removed
    outright, by this skill or the startup hook: after the 3 days it goes through Step 3 like
-   a stale Stopped session, so the follow-up (for example "push PR #46, then the review")
+   a stale Stopped session, so the follow-up (for example "push the branch, then the review")
    is in that project's TODO.md before the session goes. **The same goes
    for a Done session whose job folder holds a document** (`.docx`, `.xlsx`, `.pptx`, `.pdf`,
    `.csv`, `.eml`, `.drawio`) with no true copy (same name, size and content) in its own
@@ -182,6 +182,9 @@ delete what nobody read. Report it and leave that session.
    `<home>/<REPOS_DIR>/<X>` (`REPOS_DIR` in the script, `PycharmProjects` unless you change it),
    and the cross-project index `~/.claude/projects/<encoded home>/TODO.md` for the home folder
    itself or anything the script could not map.
+   So a session is filed under its own project only when that project has a folder in
+   `~/.claude/projects/` (one you made, not a dash-named transcript store); every other session
+   goes to the cross-project index, whose folder `finish` creates on first use.
    When `project.ambiguous` is true the scan lists the `candidates`;
    pick the right one and pass `--todo-file`, or leave it to the index. In a TODO whose Active
    bucket has `###` groups the entry goes under a group named

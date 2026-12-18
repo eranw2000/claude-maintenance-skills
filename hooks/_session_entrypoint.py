@@ -4,10 +4,9 @@ Why not the environment: CLAUDE_JOB_DIR and CLAUDE_CODE_SESSION_ATTENDED=0 are s
 background session, and the agent view starts every session in the background, so a hook that
 skips on them skips every session a person opens. A headless child also inherits both from its
 parent.
-Measured with a probe hook in a real `claude -p` run started from a
-background session: CLAUDE_JOB_DIR set, ATTENDED "0", and its session file already present at
-SessionStart with `"entrypoint": "sdk-cli"`, `"kind": "interactive"`. The background session
-that started it has `"entrypoint": "cli"`, `"kind": "bg"`.
+A `claude -p` run started from a background session has CLAUDE_JOB_DIR set and
+ATTENDED "0", and its session file is already there at SessionStart with
+`"entrypoint": "sdk-cli"`; the background session itself has `"entrypoint": "cli"`.
 
 So the session file decides: ~/.claude/sessions/<pid>.json, matched by `sessionId`.
 - entrypoint starting with "sdk" (`claude -p`, the Agent SDK): headless, skip.
@@ -60,12 +59,12 @@ def session_kind(session_id, sessions_dir=SESSIONS_DIR, wait=WAIT_SECONDS, sleep
 def note_skip(state_dir, now, reason, name="last-skip.json"):
     """Record the last skip, so a hook that never runs is visible from its state folder.
     `name` lets a caller keep an "unknown" session in its own file, so an ordinary skip after it
-    does not overwrite the one that means the hook may be blind. model-watch-start.py does this;
-    clean-sessions-start.py still writes every skip to last-skip.json."""
+    does not overwrite the one that means the hook may be blind. clean-sessions-start.py writes
+    every skip to last-skip.json."""
     try:
         os.makedirs(state_dir, exist_ok=True)
         tmp = os.path.join(state_dir, name + ".tmp")
-        with open(tmp, "w") as fh:
+        with open(tmp, "w", encoding="utf-8") as fh:
             json.dump({"at": now, "at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
                        "reason": reason}, fh)
         os.replace(tmp, os.path.join(state_dir, name))

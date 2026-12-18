@@ -17,7 +17,7 @@
    ```
 
    Shape for a Done session with work left (`work_left` is set). Read the whole last message
-   and name only the work that is really unfinished ("push PR #46, then the review"), not the
+   and name only the work that is really unfinished ("push the branch, then the review"), not the
    "Pick what's next" suggestions of a finished run:
 
    ```markdown
@@ -35,7 +35,7 @@
 
    **A search that finds nothing does not prove the item is missing, and one that finds a word
    does not prove it is there.** Search without regard to case and with more than one wording
-   ("Zoom" missed "zoom info"), and read the line you found. For a fact or a decision, also look
+   ("Invoice" does not find "invoice" or "bill"), and read the line you found. For a fact or a decision, also look
    in the project's CLAUDE.md and memory, since that is where those are saved. When a fact is
    safe there, name that file in the report; `--already-in-todo` still needs a TODO line, so
    write a short entry pointing at it if the TODO has none.

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""SessionStart hook: tidy the background-session list each time a person runs `claude`.
+"""SessionStart hook: at each start of `claude`, ask for the clean-sessions skill when old
+background sessions are waiting to leave the agent list.
 
-Every launch cleans the agent view. Done sessions go once
+The skill's rules: Done sessions go once
 idle for more than 3 days. A Needs-input or Stopped session idle for more than a week first gets its open
 questions or next actions written into the project's TODO.md, then goes. Working
 sessions and the session running the cleanup are never touched.
@@ -14,9 +15,8 @@ WHAT THIS HOOK DOES, AND WHAT IT LEAVES TO THE MODEL
 `skills/clean-sessions/scripts/clean_sessions.py` (`hook_run`) says which sessions can
 go. Reading what each would lose needs a model, so this hook only hands the new session a
 context line naming them and asking it to run the clean-sessions skill before the first
-task. A headless run was the alternative and was
-rejected: it would cost a full model session per launch, run with its own permissions,
-and be invisible to the person at the keyboard.
+task. It does not start a headless run instead, because that would cost a full model
+session per launch and be invisible to the person at the keyboard.
 
 WHY ASYNC, AND WHAT THE DOCS SAY (code.claude.com/docs/en/hooks)
 ------------------------------------------------------------------------------
@@ -52,8 +52,8 @@ Wire:
   SessionStart (matcher "startup|resume", async) ->
       python3 ~/.claude/hooks/clean-sessions-start.py
 
-Runtime state: the `.clean-sessions` folder beside this hook (last-run.json, last-run.log,
-lock/), ignored by git like the `.session-idle` folder.
+Runtime state: a `.clean-sessions` folder in the Claude Code hooks folder (STATE_DIR below:
+last-run.json, last-run.log, lock/). Keep it out of version control when that folder is a repo.
 """
 import importlib.util
 import json
@@ -100,7 +100,7 @@ def throttle_seconds(env):
 
 def last_run(state_dir):
     try:
-        with open(os.path.join(state_dir, "last-run.json")) as fh:
+        with open(os.path.join(state_dir, "last-run.json"), encoding="utf-8") as fh:
             data = json.load(fh)
         return float(data.get("at", 0))
     except (OSError, ValueError, TypeError, AttributeError):
@@ -110,7 +110,7 @@ def last_run(state_dir):
 def stamp(state_dir, now):
     os.makedirs(state_dir, exist_ok=True)
     tmp = os.path.join(state_dir, "last-run.json.tmp")
-    with open(tmp, "w") as fh:
+    with open(tmp, "w", encoding="utf-8") as fh:
         json.dump({"at": now, "at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))}, fh)
     os.replace(tmp, os.path.join(state_dir, "last-run.json"))
 
@@ -195,7 +195,7 @@ def build_context(result, log_path):
 def write_log(state_dir, now, payload, result, context, note=""):
     try:
         os.makedirs(state_dir, exist_ok=True)
-        with open(os.path.join(state_dir, "last-run.log"), "w") as fh:
+        with open(os.path.join(state_dir, "last-run.log"), "w", encoding="utf-8") as fh:
             fh.write("clean-sessions hook run at %s (UTC)\n"
                      % time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)))
             fh.write("session %s, source %s\n" % ((payload or {}).get("session_id"),
@@ -222,7 +222,9 @@ def main(stdin=None, env=None, now=None, state_dir=STATE_DIR, engine=None, run=N
     out = sys.stdout if out is None else out
     log_path = os.path.join(state_dir, "last-run.log")
     try:
-        payload = json.load(stdin)
+        # Claude Code sends UTF-8; read the bytes so a Windows code page cannot misread them.
+        raw = stdin.buffer.read().decode("utf-8") if hasattr(stdin, "buffer") else stdin.read()
+        payload = json.loads(raw)
     except Exception:
         payload = {}
     if not isinstance(payload, dict):

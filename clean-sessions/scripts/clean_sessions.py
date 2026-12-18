@@ -86,9 +86,8 @@ STALE_DAYS = 7.0
 # so a done session waits 3 days before it can go.
 DONE_WAIT_DAYS = 3.0
 # Phrases in a done session's last message that say its work is not finished
-# (tuned on the last messages of real finished sessions): a
-# finished run's "Pick what's next" options are suggestions, so a bare "next" or "left"
-# must not fire ("nothing was left running", "no Done left except those two").
+# A finished run's "Pick what's next" options are suggestions, so a bare "next" or
+# "left" must not fire ("nothing is left running", "no other session is left").
 WORK_LEFT = re.compile(
     r"\bnot (?:yet )?(?:installed|pushed|merged|deployed|committed|reviewed|live|sent"
     r"|shipped|released|finished)\b"
@@ -108,7 +107,7 @@ EM_DASH = "—"
 BOX_DRAWING = re.compile("[─-╿]")
 MAX_ENTRY_CHARS = 6000
 # The reader is told to read the whole last message, so the scan must not cut it.
-# This cap only guards against a pathological message; the longest of 89 real ones was 3,232.
+# This cap only guards against a pathological message; real last messages are far shorter.
 MAX_LAST_MESSAGE = 20000
 # A session's job folder goes with `claude rm` while its transcript stays, so a file only
 # there is lost. A real document stops the removal; a note or script is usually scratch, so
@@ -122,9 +121,12 @@ PASTED_PREFIX = "pasted-"  # a paste: the transcript holds its content
 # while an open item sits a few rows above it.
 RECENT_TEXT_ROWS = 4
 NOTHING_LOG = "nothing-to-keep.log"
-# The cross-project index lives in the transcript store of the home folder itself:
-# `~/.claude/projects/<home with / . _ turned into ->/TODO.md` (the same rule as encoded_cwd).
-INDEX_STORE = os.path.expanduser("~").replace("/", "-").replace(".", "-").replace("_", "-")
+# Claude Code names a folder's transcript store after the folder's path with every character
+# that is not an ASCII letter or digit turned into `-` (`/home/pat lee` -> `-home-pat-lee`,
+# `C:\Users\Pat` -> `C--Users-Pat`). The todo skill's rollup uses the same rule.
+STORE_UNSAFE = re.compile(r"[^A-Za-z0-9]")
+# The cross-project index lives in the transcript store of the home folder itself.
+INDEX_STORE = STORE_UNSAFE.sub("-", os.path.expanduser("~"))
 # The folder under the home folder that holds code repositories. A session whose cwd is
 # `<home>/<REPOS_DIR>/<X>/...` maps to the project folder `~/.claude/projects/<X>`.
 REPOS_DIR = "PycharmProjects"
@@ -166,7 +168,7 @@ def load_sessions(run=subprocess.run, claude="claude"):
     """The list from `claude agents --json --all`, or raise RuntimeError."""
     try:
         p = run([claude, "agents", "--json", "--all"], capture_output=True, text=True,
-                timeout=60)
+                encoding="utf-8", errors="replace", timeout=60)
     except FileNotFoundError:
         raise RuntimeError("the `claude` command was not found (%s)" % claude)
     except subprocess.TimeoutExpired:
@@ -205,7 +207,7 @@ def state_reader(paths):
             return None
         path = os.path.join(paths.jobs, job_id, "state.json")
         try:
-            with open(path) as fh:
+            with open(path, encoding="utf-8") as fh:
                 data = json.load(fh)
         except (OSError, ValueError):
             return None
@@ -308,13 +310,16 @@ def classify(sessions, read_state, now=None, self_job=None, self_session=None,
 # Project mapping
 # ---------------------------------------------------------------------------
 
-def _under(path, parent):
-    """The first path component of `path` below `parent`, or None."""
-    parent = parent.rstrip("/") + "/"
-    if not path.startswith(parent):
+def _under(path, parent, pathmod=os.path):
+    """The first path component of `path` below `parent`, or None. It uses the platform's
+    own path rules (`pathmod`), so a Windows path splits on `\\` too; tests pass `ntpath`."""
+    try:
+        rel = pathmod.relpath(pathmod.normpath(path), pathmod.normpath(parent))
+    except ValueError:  # Windows: another drive
         return None
-    rest = path[len(parent):]
-    return rest.split("/", 1)[0] if rest else None
+    if rel in (pathmod.curdir, pathmod.pardir) or rel.startswith(pathmod.pardir + pathmod.sep):
+        return None
+    return rel.split(pathmod.sep, 1)[0]
 
 
 def resolve_project(paths, cwd):
@@ -353,9 +358,10 @@ def resolve_project(paths, cwd):
 # ---------------------------------------------------------------------------
 
 def encoded_cwd(cwd):
-    """The transcript store folder name: cwd with `/`, `.` and `_` turned into `-`
-    (a project folder `my_app` is stored under `-Users-<you>--claude-projects-my-app`)."""
-    return (cwd or "").replace("/", "-").replace(".", "-").replace("_", "-")
+    """The transcript store folder name: cwd with every character that is not an ASCII letter
+    or digit turned into `-` (STORE_UNSAFE): `/Users/<you>/.claude/projects/my_app` is stored
+    under `-Users-<you>--claude-projects-my-app`."""
+    return STORE_UNSAFE.sub("-", cwd or "")
 
 
 def transcript_path(paths, cwd, session_id):
@@ -410,7 +416,7 @@ def read_transcript_tail(path, max_assistant=3, max_chars=1500):
     last_ask = None
     text_rows = collections.deque(maxlen=RECENT_TEXT_ROWS + 1)
     try:
-        with open(path, "r", errors="replace") as fh:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 try:
                     row = json.loads(line)
@@ -502,8 +508,8 @@ def _project_files(project_dir, cache):
 
 def _has_true_copy(full, name, size, project_dir, cache, job_base):
     """Same name, same size and the same bytes in this session's own project folder, and not
-    inside the job folder that is about to go: on real data a few name-and-size matches had
-    other content.
+    inside the job folder that is about to go: a name-and-size match can hide different
+    content.
     No project (an unmapped session) means no copy, and an
     unreadable candidate is no copy, so doubt keeps the session."""
     if not project_dir:
@@ -619,7 +625,8 @@ def rm_session(run, claude, sid, dry_run=False):
     if dry_run:
         return {"id": sid, "result": "dry-run", "message": "would run: claude rm %s" % sid}
     try:
-        p = run(argv, capture_output=True, text=True, timeout=120)
+        p = run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=120)
     except FileNotFoundError:
         return {"id": sid, "result": "failed", "message": "the `claude` command was not found"}
     except subprocess.TimeoutExpired:
@@ -775,7 +782,7 @@ def write_atomic(path, text):
     folder = os.path.dirname(path) or "."
     fd, tmp = tempfile.mkstemp(prefix=".todo-", suffix=".tmp", dir=folder)
     try:
-        with os.fdopen(fd, "w") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
         os.replace(tmp, path)
     finally:
@@ -786,19 +793,25 @@ def write_atomic(path, text):
 def entry_landed(path, entry_text):
     """True when the file on disk now holds the entry's exact lines, read back fresh."""
     try:
-        with open(path) as fh:
+        with open(path, encoding="utf-8") as fh:
             text = fh.read()
-    except OSError:
+    except (OSError, UnicodeError):
         return False
     return entry_text.strip("\n") in text
 
 
-def write_entry(todo_path, entry_text, project_name, today):
-    """Create the file if missing, insert, write atomically, read back. Raises on failure."""
+def write_entry(todo_path, entry_text, project_name, today, make_folder=False):
+    """Create the file if missing, insert, write atomically, read back. Raises on failure.
+    `make_folder`: create the TODO's own folder (one level, never its parents) when it is
+    missing; the caller asks for it only for the cross-project index, whose transcript store
+    exists only after a session was started in the home folder."""
     if os.path.isdir(todo_path):
         raise OSError("%s is a directory" % todo_path)
+    folder = os.path.dirname(todo_path)
+    if make_folder and folder and not os.path.isdir(folder):
+        os.mkdir(folder)
     if os.path.exists(todo_path):
-        with open(todo_path) as fh:
+        with open(todo_path, encoding="utf-8") as fh:
             current = fh.read()
         created = False
     else:
@@ -837,7 +850,10 @@ def scope_error(args, paths):
         return ("Name the scope first: --project <name> for one project's sessions (the folder "
                 "under ~/.claude/projects), or --all for every project. Ask %s which one."
                 % DECIDER)
-    if project and not os.path.isdir(os.path.join(paths.projects, project)):
+    # The cross-project index is a valid scope before its folder exists (finish creates it).
+    index_store = os.path.basename(os.path.dirname(paths.index_todo))
+    if (project and project != index_store
+            and not os.path.isdir(os.path.join(paths.projects, project))):
         return "No project folder named %s under %s." % (printable(project), paths.projects)
     return None
 
@@ -966,9 +982,9 @@ def cmd_finish(args, run, claude, paths, now, ident, out, err):
     if args.nothing_to_keep:
         return finish_nothing_to_keep(args, row, run, claude, paths, now, out, err)
     try:
-        with open(args.entry_file) as fh:
+        with open(args.entry_file, encoding="utf-8") as fh:
             entry = fh.read()
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         err.write("Could not read the entry file: %s.\n" % exc)
         return 4
     problems = validate_entry(entry, args.id)
@@ -989,7 +1005,8 @@ def cmd_finish(args, run, claude, paths, now, ident, out, err):
         out.write("  then: claude rm %s\n  Nothing was written and nothing was removed.\n" % args.id)
         return 0
     try:
-        created = write_entry(todo_path, entry, project_name, today)
+        is_index = os.path.normpath(todo_path) == os.path.normpath(paths.index_todo)
+        created = write_entry(todo_path, entry, project_name, today, make_folder=is_index)
     except (OSError, ValueError) as exc:
         err.write("TODO write failed, so the session stays: %s\n" % exc)
         return 4
@@ -1019,7 +1036,7 @@ def finish_nothing_to_keep(args, row, run, claude, paths, now, out, err):
     log_dir = os.path.join(paths.claude, "hooks", ".clean-sessions")
     try:
         os.makedirs(log_dir, exist_ok=True)
-        with open(os.path.join(log_dir, NOTHING_LOG), "a") as fh:
+        with open(os.path.join(log_dir, NOTHING_LOG), "a", encoding="utf-8") as fh:
             fh.write("%s %s %s: %s\n" % (now.date().isoformat(), args.id, printable(row["name"]), reason))
     except OSError as exc:
         err.write("Could not record the judgement, so the session stays: %s\n" % exc)
@@ -1039,9 +1056,9 @@ def finish_already_in_todo(args, row, run, claude, out, err):
                   % MIN_FRAGMENT)
         return 4
     try:
-        with open(todo_path) as fh:
+        with open(todo_path, encoding="utf-8") as fh:
             text = fh.read()
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         err.write("Could not read %s, so the session stays: %s\n" % (todo_path, exc))
         return 4
     if fragment not in text:
