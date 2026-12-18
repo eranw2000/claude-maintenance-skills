@@ -62,14 +62,14 @@ class Tree(object):
     def state(self, job_id, **fields):
         d = os.path.join(self.paths.jobs, job_id)
         os.makedirs(d, exist_ok=True)
-        with open(os.path.join(d, "state.json"), "w") as fh:
+        with open(os.path.join(d, "state.json"), "w", encoding="utf-8") as fh:
             json.dump(fields, fh)
 
     def project(self, name, todo_text=None):
         d = os.path.join(self.paths.projects, name)
         os.makedirs(d, exist_ok=True)
         if todo_text is not None:
-            with open(os.path.join(d, "TODO.md"), "w") as fh:
+            with open(os.path.join(d, "TODO.md"), "w", encoding="utf-8") as fh:
                 fh.write(todo_text)
         return os.path.join(d, "TODO.md")
 
@@ -343,7 +343,7 @@ def stale_tree(todo_text=FLAT_TODO, cwd=None):
 
 def entry_file(t, text):
     path = os.path.join(t.root, "entry.md")
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
     return path
 
@@ -355,7 +355,7 @@ GOOD_ENTRY = ("- [ ] **Pick up session \"stale one\" (st1), stopped; idle since 
 def test_finish_writes_reads_back_then_removes():
     t, todo, fake = stale_tree()
     rc, out, err = run_main(["finish", "st1", "--entry-file", entry_file(t, GOOD_ENTRY)], fake, t)
-    text = open(todo).read()
+    text = open(todo, encoding="utf-8").read()
     check("exit 0", rc == 0, err)
     check("the entry is in the TODO file", GOOD_ENTRY.strip() in text)
     check("it landed inside the Active bucket, before Queued",
@@ -376,7 +376,7 @@ def test_finish_order_is_write_then_rm():
 
     def spy(argv, **kw):
         if argv[1:2] == ["rm"]:
-            snapshots.append(open(todo).read())
+            snapshots.append(open(todo, encoding="utf-8").read())
         return fake(argv, **kw)
     out, err = io.StringIO(), io.StringIO()
     rc = C.main(["finish", "st1", "--entry-file", entry_file(t, GOOD_ENTRY)], run=spy, now=NOW,
@@ -416,10 +416,10 @@ def test_entry_landed_reads_the_disk():
     """The read-back is a real read of the file, not a return value of the write."""
     t = Tree()
     path = os.path.join(t.root, "T.md")
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8") as fh:
         fh.write(FLAT_TODO)
     check("an entry not in the file reads as not landed", C.entry_landed(path, GOOD_ENTRY) is False)
-    with open(path, "a") as fh:
+    with open(path, "a", encoding="utf-8") as fh:
         fh.write(GOOD_ENTRY)
     check("the same entry, once in the file, reads as landed", C.entry_landed(path, GOOD_ENTRY) is True)
     check("a missing file reads as not landed", C.entry_landed(os.path.join(t.root, "nope.md"), GOOD_ENTRY) is False)
@@ -443,7 +443,7 @@ def test_no_active_heading_refuses():
     rc, out, err = run_main(["finish", "st1", "--entry-file", entry_file(t, GOOD_ENTRY)], fake, t)
     check("exit 4 with no Active heading", rc == 4, (rc, err))
     check("no rm", fake.rm_calls == [], fake.rm_calls)
-    check("the file is unchanged", open(todo).read() == "# P\n\n## Things\n- [ ] a\n")
+    check("the file is unchanged", open(todo, encoding="utf-8").read() == "# P\n\n## Things\n- [ ] a\n")
     t.cleanup()
 
 
@@ -467,10 +467,10 @@ def test_finish_refuses_ineligible_sessions():
 
 def test_finish_dry_run_writes_and_removes_nothing():
     t, todo, fake = stale_tree()
-    before = open(todo).read()
+    before = open(todo, encoding="utf-8").read()
     rc, out, _ = run_main(["finish", "st1", "--entry-file", entry_file(t, GOOD_ENTRY), "--dry-run"], fake, t)
     check("dry run exits 0", rc == 0)
-    check("dry run leaves the TODO file byte-identical", open(todo).read() == before)
+    check("dry run leaves the TODO file byte-identical", open(todo, encoding="utf-8").read() == before)
     check("dry run calls no rm", fake.rm_calls == [], fake.rm_calls)
     check("dry run names the target file and the rm it would run",
           todo in out and "claude rm st1" in out, out)
@@ -482,7 +482,7 @@ def test_rm_refusal_after_a_landed_entry_exits_5_and_keeps_the_entry():
     fake.rm_rc, fake.rm_err = 1, "re-run with --discard-unpushed abc@wt"
     rc, out, err = run_main(["finish", "st1", "--entry-file", entry_file(t, GOOD_ENTRY)], fake, t)
     check("exit 5", rc == 5, (rc, out, err))
-    check("the entry stays in the file", GOOD_ENTRY.strip() in open(todo).read())
+    check("the entry stays in the file", GOOD_ENTRY.strip() in open(todo, encoding="utf-8").read())
     check("exactly one rm, no retry with the discard flag",
           len(fake.rm_calls) == 1 and not any("--discard" in a for c in fake.calls for a in c), fake.calls)
     t.cleanup()
@@ -530,7 +530,7 @@ def test_missing_todo_is_created_from_the_template():
     os.makedirs(os.path.join(t.paths.projects, "NewProj"))
     todo = os.path.join(t.paths.projects, "NewProj", "TODO.md")
     created = C.write_entry(todo, "- [ ] first st1", "NewProj", "2026-10-24")
-    text = open(todo).read()
+    text = open(todo, encoding="utf-8").read()
     check("the file was created", created and os.path.exists(todo))
     check("it carries the blank-template sentence", "Created 2026-10-24 as a blank project todo list" in text)
     check("it has the five buckets", all(h in text for h in ("## 1. Active", "## 2. Queued", "## 3. Parked", "## 4. Live", "## 5. Advisory")))
@@ -625,7 +625,7 @@ def test_transcript_tail_reader():
         {"type": "assistant", "timestamp": "2026-10-01T00:00:06Z", "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "AskUserQuestion", "input": {"questions": [{"question": "Which?", "options": [{"label": "L1", "description": "d1"}]}]}}]}},
         "not json",
     ]
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8") as fh:
         for r in rows:
             fh.write((json.dumps(r) if not isinstance(r, str) else r) + "\n")
     info = C.read_transcript_tail(path, max_assistant=2)
@@ -754,7 +754,7 @@ def test_cli_failures_exit_2():
 
 
 def test_no_discard_flags_in_source():
-    src = open(os.path.join(HERE, "clean_sessions.py")).read()
+    src = open(os.path.join(HERE, "clean_sessions.py"), encoding="utf-8").read()
     check("the source never builds a --discard-unpushed argument",
           '"--discard-unpushed",' not in src and "'--discard-unpushed'," not in src)
     check("the source never builds a --force-remove-worktree argument",
@@ -798,7 +798,7 @@ def write_transcript(t, cwd, session_id, last_text):
     rows = [{"type": "user", "message": {"content": "do the thing"}},
             {"type": "assistant", "message": {"content": [{"type": "text", "text": "working on it"}]}},
             {"type": "assistant", "message": {"content": [{"type": "text", "text": last_text}]}}]
-    with open(os.path.join(d, session_id + ".jsonl"), "w") as fh:
+    with open(os.path.join(d, session_id + ".jsonl"), "w", encoding="utf-8") as fh:
         for r in rows:
             fh.write(json.dumps(r, separators=(",", ":")) + "\n")
 
@@ -875,7 +875,7 @@ def test_finish_handles_a_done_session_with_work_left():
              "2026-10-14.** Restart: `cd /x && claude`.\n  - Next: push, then the review\n")
     rc, out, err = run_main(["finish", "old-wl", "--entry-file", entry_file(t, entry)], fake, t)
     check("exit 0", rc == 0, err)
-    check("the entry landed", entry.strip() in open(todo).read())
+    check("the entry landed", entry.strip() in open(todo, encoding="utf-8").read())
     check("exactly one rm, for old-wl", [c[2] for c in fake.rm_calls] == ["old-wl"], fake.rm_calls)
     t.cleanup()
 
@@ -883,7 +883,7 @@ def test_finish_handles_a_done_session_with_work_left():
 def job_file(t, sid, rel, data="x"):
     path = os.path.join(t.paths.jobs, sid, "tmp", rel)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8") as fh:
         fh.write(data)
     return path
 
@@ -972,11 +972,11 @@ def test_only_real_documents_stop_a_removal():
 def test_a_copy_in_the_project_clears_the_document():
     t, fake, cwd = work_left_tree()
     job_file(t, "old-clean", "sub/report.docx", "same text")
-    with open(os.path.join(cwd, "report.docx"), "w") as fh:
+    with open(os.path.join(cwd, "report.docx"), "w", encoding="utf-8") as fh:
         fh.write("same text")
     row = scan_rows(fake, t)["old-clean"]
     check("same name and size in the project clears it", row["action"] == "remove", row["reason"])
-    with open(os.path.join(cwd, "report.docx"), "w") as fh:
+    with open(os.path.join(cwd, "report.docx"), "w", encoding="utf-8") as fh:
         fh.write("a different text")
     row = scan_rows(fake, t)["old-clean"]
     check("same name with another size does not", row["action"] == "summarize-then-remove", row["reason"])
@@ -999,7 +999,7 @@ def test_job_files_refuses_an_unusual_id():
     t = Tree()
     secret = os.path.join(t.root, "outside", "tmp")
     os.makedirs(secret)
-    with open(os.path.join(secret, "secret.pdf"), "w") as fh:
+    with open(os.path.join(secret, "secret.pdf"), "w", encoding="utf-8") as fh:
         fh.write("x")
     os.makedirs(t.paths.jobs, exist_ok=True)
     files = C.job_files(t.paths, "../../outside", "/nowhere", {})
@@ -1014,7 +1014,7 @@ def test_finish_takes_a_plain_done_session_when_the_reader_found_something():
              "Restart: `cd /x && claude`.\n  - Keep: the token still has to be rotated\n")
     rc, out, err = run_main(["finish", "old-clean", "--entry-file", entry_file(t, entry)], fake, t)
     check("exit 0", rc == 0, err)
-    check("the entry landed", entry.strip() in open(todo).read())
+    check("the entry landed", entry.strip() in open(todo, encoding="utf-8").read())
     check("exactly one rm, for old-clean", [c[2] for c in fake.rm_calls] == ["old-clean"], fake.rm_calls)
     rc, out, err = run_main(["finish", "young-wl", "--entry-file", entry_file(t, entry)], fake, t)
     check("control: a session still too young is refused", rc == 3, (rc, err))
@@ -1044,10 +1044,10 @@ def test_digest_prints_what_the_reader_needs_and_removes_nothing():
 def test_finish_already_in_todo_proves_the_text_then_removes():
     t, fake, cwd = work_left_tree()
     todo = os.path.join(cwd, "TODO.md")
-    before = open(todo).read()
+    before = open(todo, encoding="utf-8").read()
     rc, out, err = run_main(["finish", "old-wl", "--already-in-todo", "existing item two"], fake, t)
     check("exit 0 when the text is in the TODO", rc == 0, err)
-    check("the TODO file is unchanged", open(todo).read() == before)
+    check("the TODO file is unchanged", open(todo, encoding="utf-8").read() == before)
     check("then one rm, for old-wl", [c[2] for c in fake.rm_calls] == ["old-wl"], fake.rm_calls)
     check("the output quotes where it was found", "already in" in out and todo in out, out)
 
@@ -1068,7 +1068,7 @@ def test_finish_already_in_todo_proves_the_text_then_removes():
 def write_rows(t, cwd, session_id, rows):
     d = os.path.join(t.paths.projects, C.encoded_cwd(cwd))
     os.makedirs(d, exist_ok=True)
-    with open(os.path.join(d, session_id + ".jsonl"), "w") as fh:
+    with open(os.path.join(d, session_id + ".jsonl"), "w", encoding="utf-8") as fh:
         for r in rows:
             fh.write(json.dumps(r, separators=(",", ":")) + "\n")
 
@@ -1177,44 +1177,44 @@ def test_only_a_true_copy_clears_a_document():
     t, fake, cwd = work_left_tree()
     job = job_file(t, "old-clean", "report.csv", "aaaa")
     copy = os.path.join(cwd, "report.csv")
-    with open(copy, "w") as fh:
+    with open(copy, "w", encoding="utf-8") as fh:
         fh.write("bbbb")
     row = scan_rows(fake, t)["old-clean"]
     check("same name and size with other content is no copy", row["action"] == "summarize-then-remove", row["reason"])
     os.remove(copy)
-    with open(job, "w") as fh:  # as long as the link's own text, so only the file type tells them apart
+    with open(job, "w", encoding="utf-8") as fh:  # as long as the link's own text, so only the file type tells them apart
         fh.write("a" * len(job))
     os.symlink(job, copy)
     row = scan_rows(fake, t)["old-clean"]
     check("a symlink back into the job folder is no copy", row["action"] == "summarize-then-remove", row["reason"])
     os.remove(copy)
     target = os.path.join(t.root, "elsewhere.csv")
-    with open(target, "w") as fh:  # as long as the link's own text again
+    with open(target, "w", encoding="utf-8") as fh:  # as long as the link's own text again
         fh.write("c" * len(target))
-    with open(job, "w") as fh:
+    with open(job, "w", encoding="utf-8") as fh:
         fh.write("c" * len(target))
     os.symlink(target, copy)
     row = scan_rows(fake, t)["old-clean"]
     check("a symlink to a file elsewhere is no copy either", row["action"] == "summarize-then-remove", row["reason"])
     os.remove(copy)
-    with open(job, "w") as fh:
+    with open(job, "w", encoding="utf-8") as fh:
         fh.write("aaaa")
-    with open(os.path.join(cwd, "other_name.csv"), "w") as fh:
+    with open(os.path.join(cwd, "other_name.csv"), "w", encoding="utf-8") as fh:
         fh.write("aaaa")
     row = scan_rows(fake, t)["old-clean"]
     check("the same content under another name is no copy", row["action"] == "summarize-then-remove", row["reason"])
     other = os.path.dirname(t.project("OtherProject", FLAT_TODO))
-    with open(os.path.join(other, "report.csv"), "w") as fh:
+    with open(os.path.join(other, "report.csv"), "w", encoding="utf-8") as fh:
         fh.write("aaaa")
     row = scan_rows(fake, t)["old-clean"]
     check("a copy in another project is no copy", row["action"] == "summarize-then-remove", row["reason"])
     hidden = os.path.join(cwd, ".cache")
     os.makedirs(hidden)
-    with open(os.path.join(hidden, "report.csv"), "w") as fh:
+    with open(os.path.join(hidden, "report.csv"), "w", encoding="utf-8") as fh:
         fh.write("aaaa")
     row = scan_rows(fake, t)["old-clean"]
     check("a copy in a hidden folder is no copy", row["action"] == "summarize-then-remove", row["reason"])
-    with open(copy, "w") as fh:
+    with open(copy, "w", encoding="utf-8") as fh:
         fh.write("aaaa")
     row = scan_rows(fake, t)["old-clean"]
     check("control: the same content, name and project clears it", row["action"] == "remove", row["reason"])
@@ -1224,7 +1224,7 @@ def test_only_a_true_copy_clears_a_document():
     job_file(t, "unmapped", "report.csv", "aaaa")
     index_dir = os.path.dirname(t.paths.index_todo)
     os.makedirs(index_dir, exist_ok=True)
-    with open(os.path.join(index_dir, "report.csv"), "w") as fh:
+    with open(os.path.join(index_dir, "report.csv"), "w", encoding="utf-8") as fh:
         fh.write("aaaa")
     fake = FakeCLI([sess("unmapped", "done", cwd="/somewhere/else")])
     row = scan_rows(fake, t)["unmapped"]
@@ -1274,7 +1274,7 @@ def test_finish_can_say_nothing_is_worth_keeping():
     rc, out, err = run_main(["finish", "old-wl", "--nothing-to-keep", "the listed work finished in a later session"], fake, t)
     check("exit 0", rc == 0, err)
     check("it removed the session", [c[2] for c in fake.rm_calls] == ["old-wl"], fake.rm_calls)
-    text = open(log).read()
+    text = open(log, encoding="utf-8").read()
     check("the judgement is recorded with id and reason",
           "old-wl" in text and "finished in a later session" in text, text)
     before = list(fake.rm_calls)
@@ -1298,7 +1298,7 @@ def test_finish_can_say_nothing_is_worth_keeping():
     t, fake, cwd = work_left_tree()
     block = os.path.join(t.paths.claude, "hooks")
     os.makedirs(os.path.dirname(block), exist_ok=True)
-    with open(block, "w") as fh:
+    with open(block, "w", encoding="utf-8") as fh:
         fh.write("a file where the log folder should be")
     rc, out, err = run_main(["finish", "old-wl", "--nothing-to-keep", "the listed work finished in a later session"], fake, t)
     check("a judgement that cannot be recorded removes nothing", rc == 4 and fake.rm_calls == [], (rc, err))
@@ -1463,7 +1463,9 @@ def test_every_text_read_and_write_names_utf8():
     hook_dir = next((d for d in hook_dirs
                      if os.path.isfile(os.path.join(d, "clean-sessions-start.py"))), None)
     check("the hooks folder is found beside the skill", hook_dir is not None, hook_dirs)
-    files = [os.path.join(HERE, "clean_sessions.py")]
+    # This file too: its fixtures hold em dashes, so a fixture written in a Windows code page
+    # and read back as UTF-8 fails every write test there.
+    files = [os.path.join(HERE, "clean_sessions.py"), os.path.abspath(__file__)]
     if hook_dir:
         files += [os.path.join(hook_dir, "clean-sessions-start.py"),
                   os.path.join(hook_dir, "_session_entrypoint.py")]
@@ -1529,6 +1531,9 @@ TESTS = [
 ]
 
 if __name__ == "__main__":
+    # A Windows console's code page cannot print every character a failure can quote.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
     for fn in TESTS:
         print(fn.__name__)
         CURRENT[0] = fn.__name__
