@@ -224,11 +224,15 @@ def idle_since(state):
     return max(stamps) if stamps else None
 
 
-def self_identity(env=None, job_id=None, session_id=None):
-    """(job id, session id) of the session running this code, from args or env."""
+def self_identity(env=None, job_id=None, session_id=None, pathmod=None):
+    """(job id, session id) of the session running this code, from args or env. The job folder
+    is read with the system's own path rules (`pathmod`), so a trailing `\\` on Windows still
+    gives the id; tests pass `ntpath`."""
     env = os.environ if env is None else env
+    pathmod = pathmod or os.path
     job_dir = env.get("CLAUDE_JOB_DIR") or ""
-    job = job_id or (os.path.basename(job_dir.rstrip("/")) if job_dir else None)
+    seps = pathmod.sep + (pathmod.altsep or "")
+    job = job_id or (pathmod.basename(job_dir.rstrip(seps)) if job_dir else None)
     sess = session_id or env.get("CLAUDE_CODE_SESSION_ID") or None
     return job or None, sess or None
 
@@ -560,13 +564,23 @@ def job_files(paths, job_id, project_dir, cache):
                 continue
             if _has_true_copy(full, name, size, project_dir, cache, base):
                 continue
-            rel = os.path.relpath(full, base)
+            listed, top = _listed_path(os.path.relpath(full, base))
             result[kind + "_total"] += 1
-            top = rel.split(os.sep)[0] if os.sep in rel else "."
             result["folders"][top] = result["folders"].get(top, 0) + 1
             if len(result[kind]) < MAX_JOB_FILES_LISTED:
-                result[kind].append({"path": rel, "size": size})
+                result[kind].append({"path": listed, "size": size})
     return result
+
+
+def _listed_path(rel, pathmod=None):
+    """(the path written with `/`, its top folder or ".") for a path relative to the job folder.
+    `/` on every system, as the help text writes it, so the output reads the same; the path is
+    split with the system's own rules (`pathmod`), and tests pass `ntpath`."""
+    pathmod = pathmod or os.path
+    if pathmod.altsep:
+        rel = rel.replace(pathmod.altsep, pathmod.sep)
+    parts = rel.split(pathmod.sep)
+    return "/".join(parts), (parts[0] if len(parts) > 1 else ".")
 
 
 def _row_project_dir(project):

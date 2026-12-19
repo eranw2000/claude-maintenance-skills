@@ -37,6 +37,28 @@ def check(name, cond, detail=""):
         FAILURES.append(name)
 
 
+SKIPPED = []
+
+
+def skip(reason):
+    """Record a test that could not run here. Printed and counted, so it never reads as a pass."""
+    print("  SKIP [%s] %s" % (CURRENT[0], reason))
+    SKIPPED.append("%s: %s" % (CURRENT[0], reason))
+
+
+def lock_folder(path):
+    """Make a folder unreadable and say whether that worked. On Windows chmod only sets the
+    read-only flag, and a root user reads through mode 0, so the folder can stay readable;
+    then the folder is unlocked again and False comes back, and the caller skips."""
+    os.chmod(path, 0)
+    try:
+        os.listdir(path)
+    except OSError:
+        return True
+    os.chmod(path, stat.S_IRWXU)
+    return False
+
+
 def iso(days_ago):
     return (NOW - datetime.timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
@@ -587,6 +609,8 @@ def test_under_uses_the_platform_path_rules():
     check("a Windows cwd below the projects folder gives its first folder",
           C._under(proj + r"\App\sub", proj, ntpath) == "App", C._under(proj + r"\App\sub", proj, ntpath))
     check("a Windows cwd written with / still maps", C._under("C:/Users/Pat/.claude/projects/App", proj, ntpath) == "App")
+    check("a Windows cwd ending in \\ still maps", C._under(proj + "\\App\\", proj, ntpath) == "App",
+          C._under(proj + "\\App\\", proj, ntpath))
     check("a Windows cwd on another drive maps to nothing", C._under(r"D:\work\App", proj, ntpath) is None)
     check("the folder itself maps to nothing", C._under(proj, proj, ntpath) is None)
     check("a sibling folder with the same start maps to nothing",
@@ -596,6 +620,38 @@ def test_under_uses_the_platform_path_rules():
           C._under("/h/.claude/projects-old/App", "/h/.claude/projects", posixpath) is None)
 
 
+def test_own_job_id_uses_the_platform_path_rules():
+    # Every path reader gets a Windows-rules check, a trailing \ included (review round 3, E).
+    import ntpath
+    import posixpath
+    for job_dir in (r"C:\Users\Pat\.claude\jobs\abc12345", "C:\\Users\\Pat\\.claude\\jobs\\abc12345\\",
+                    "C:/Users/Pat/.claude/jobs/abc12345/"):
+        got = C.self_identity({"CLAUDE_JOB_DIR": job_dir}, pathmod=ntpath)
+        check("a Windows job folder %r gives its id" % job_dir, got == ("abc12345", None), got)
+    got = C.self_identity({"CLAUDE_JOB_DIR": "/h/.claude/jobs/abc12345/"}, pathmod=posixpath)
+    check("a POSIX job folder with a trailing / gives its id", got == ("abc12345", None), got)
+    got = C.self_identity({"CLAUDE_JOB_DIR": "/h/.claude/jobs/abc12345"}, pathmod=posixpath)
+    check("a POSIX job folder with no trailing / gives its id", got == ("abc12345", None), got)
+    # Contrast: on Mac and Linux a \ is part of a name, never a separator.
+    for job_dir, want in (("/h/jobs/a\\b", "a\\b"), ("/h/jobs/a\\/", "a\\")):
+        got = C.self_identity({"CLAUDE_JOB_DIR": job_dir}, pathmod=posixpath)
+        check("a POSIX job folder %r keeps its \\" % job_dir, got == (want, None), got)
+
+
+def test_listed_job_paths_use_the_platform_path_rules():
+    import ntpath
+    import posixpath
+    for rel, want in ((r"sub\report.docx", ("sub/report.docx", "sub")),
+                      (r"a\b\notes.md", ("a/b/notes.md", "a")),
+                      ("report.docx", ("report.docx", "."))):
+        got = C._listed_path(rel, ntpath)
+        check("a Windows job path %r is listed with / under its top folder" % rel, got == want, got)
+    for rel, want in (("sub/report.docx", ("sub/report.docx", "sub")), ("report.docx", ("report.docx", ".")),
+                      ("a\\b.txt", ("a\\b.txt", "."))):
+        got = C._listed_path(rel, posixpath)
+        check("a POSIX job path %r is listed under its top folder" % rel, got == want, got)
+
+
 def test_encoded_cwd_and_questions():
     check("/ . and _ all become dashes",
           C.encoded_cwd("/home/someone/.claude/projects/my_app") == "-home-someone--claude-projects-my-app")
@@ -603,6 +659,8 @@ def test_encoded_cwd_and_questions():
           C.encoded_cwd("/home/pat lee/code"))
     check("a Windows path becomes one folder name", C.encoded_cwd(r"C:\Users\Pat") == "C--Users-Pat",
           C.encoded_cwd(r"C:\Users\Pat"))
+    check("a Windows path ending in \\ keeps the dash", C.encoded_cwd("C:\\Users\\Pat\\") == "C--Users-Pat-",
+          C.encoded_cwd("C:\\Users\\Pat\\"))
     check("a non-ASCII letter becomes a dash", C.encoded_cwd("/home/zoë") == "-home-zo-")
     qs = C.questions_from_state({"block": {"questions": [{"question": "Q?", "options": [
         {"label": "A (Recommended)", "description": "why"}, {"label": "B"}]}]}})
@@ -1236,7 +1294,10 @@ def test_an_unreadable_job_folder_is_not_an_empty_one():
     t, fake, cwd = work_left_tree()
     job_file(t, "old-clean", "locked/report.pdf")
     locked = os.path.join(t.paths.jobs, "old-clean", "tmp", "locked")
-    os.chmod(locked, 0)
+    if not lock_folder(locked):
+        skip("chmod cannot make a folder unreadable on this system")
+        t.cleanup()
+        return
     try:
         row = scan_rows(fake, t)["old-clean"]
         check("it stops the removal", row["action"] == "summarize-then-remove", row["reason"])
@@ -1341,7 +1402,10 @@ def test_finish_refuses_while_the_job_folder_is_unread():
     t, fake, cwd = work_left_tree()
     job_file(t, "old-clean", "locked/report.pdf")
     locked = os.path.join(t.paths.jobs, "old-clean", "tmp", "locked")
-    os.chmod(locked, 0)
+    if not lock_folder(locked):
+        skip("chmod cannot make a folder unreadable on this system")
+        t.cleanup()
+        return
     entry = "- [ ] **Keep what session \"old-clean\" (old-clean) said.** Restart: `cd /x && claude`.\n"
     try:
         for label, args in (("an entry", ["--entry-file", entry_file(t, entry)]),
@@ -1528,6 +1592,7 @@ TESTS = [
     test_finish_refuses_while_the_job_folder_is_unread, test_all_session_text_in_the_digest_is_marked,
     test_the_hook_gets_one_line_per_session, test_a_project_folder_inside_the_job_folder_is_no_copy,
     test_an_odd_id_does_not_stop_clean_done,
+    test_own_job_id_uses_the_platform_path_rules, test_listed_job_paths_use_the_platform_path_rules,
 ]
 
 if __name__ == "__main__":
@@ -1543,7 +1608,9 @@ if __name__ == "__main__":
             print("  FAIL [%s] raised %r" % (fn.__name__, exc))
             FAILURES.append(fn.__name__ + " (raised)")
     print()
-    print("PASS %d   FAIL %d" % (PASSED, len(FAILURES)))
+    print("PASS %d   FAIL %d   SKIP %d" % (PASSED, len(FAILURES), len(SKIPPED)))
+    if SKIPPED:
+        print("SKIPPED: %s" % SKIPPED)
     if FAILURES:
         print("FAILED: %s" % FAILURES)
         raise SystemExit(1)
