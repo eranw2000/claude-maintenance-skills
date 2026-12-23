@@ -106,6 +106,19 @@ Done when each proposed fix names what it builds on, and links any open TODO it 
 
 ## 5. Improve: decide, design, gate, implement, prove
 
+**ADD ONE, RETIRE ONE: every rule this skill adds must say what it removes, or where it lives
+instead of the always-loaded files.** Each rule has a cost on every change that loads it. So
+before any rule lands, pick ONE:
+- **Retire:** name an existing rule, check or paragraph this one makes redundant, and delete it
+  in the same commit.
+- **Narrow:** scope the new rule to risky work (data loss, security, money, production) or to
+  the one skill, agent or file pattern where the miss happened, never to every change.
+- **Satellite:** put it in a reference or satellite file that loads only when that work runs,
+  never in the global CLAUDE.md or an always-read skill body.
+A rare edge case that nobody hits in real use is **not a trigger at all**: record it
+in the TODO list and add no rule. Adding a test-heavier step to the default path needs the
+user's explicit yes, with the time it will cost per change.
+
 - **Decisions are asked early, and the trigger picks the artifact type:** hand over the whole inventory first, then ask scope, enforcement depth, and new artifact or existing one.
 
 **Read `~/.claude/skills/improve-dev-workflow/reference/5-decisions-and-artifact-type.md` now, in full, and follow it. It is this step's full text; the line above is only a summary and is not enough to act on.**
