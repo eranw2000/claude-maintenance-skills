@@ -409,7 +409,13 @@ def forced_save_message(trigger: str, tokens) -> str:
         "",
         "Then say in one BOLD line that the session was saved, marked with "
         "characters that stand out in a terminal such as ##, for example "
-        "`## **Session saved**`. Then stop. Do not start any other work.",
+        "`## **Session saved**`. Then carry on with the work the turn was doing: "
+        "the save is a pause, not a stop.",
+        "",
+        # After a close, the last line on screen still says the session is closed.
+        "If /close-session already ran in this session and no new work came after "
+        "it, end with `## **Session saved (with close-session)**` instead, so the "
+        "last line on screen still says the session is closed.",
         "",
         "Why now rather than later: nothing can save this session once %s walks "
         "away, and a hook cannot start a turn, so the end of THIS turn is the "

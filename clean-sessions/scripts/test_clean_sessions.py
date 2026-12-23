@@ -35,6 +35,8 @@ def check(name, cond, detail=""):
     else:
         print("  FAIL [%s] %s %s" % (CURRENT[0], name, detail))
         FAILURES.append(name)
+    if (not cond) and __name__ != "__main__":  # pytest-red-check: a failed check must fail pytest too
+        raise AssertionError(name)
 
 
 SKIPPED = []
